@@ -3,7 +3,7 @@ import api from '../api/axiosInstance';
 import { AuthContext } from '../context/AuthContext';
 import { io } from 'socket.io-client';
 import {
-  Search, MoreHorizontal, Send, Paperclip, Smile, Bell, Mail, Mic, X
+  Search, MoreHorizontal, Send, Paperclip, Smile, Bell, Mail, X
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -28,9 +28,8 @@ const Chat = () => {
     selectedChatRef.current = selectedChat;
   }, [selectedChat]);
 
-  // States for Attachment and Mic
+  // States for Attachment
   const [attachment, setAttachment] = useState(null);
-  const [isRecording, setIsRecording] = useState(false);
   const fileInputRef = useRef(null);
 
   const messagesEndRef = useRef(null);
@@ -88,7 +87,11 @@ const Chat = () => {
       });
 
       if (selectedChatRef.current && msgChatId === selectedChatRef.current._id.toString()) {
-        setMessages((prev) => [...prev, newMsg]);
+        const senderIdStr = newMsg.sender?._id?.toString() || newMsg.sender?.toString();
+        const isMyOwnMessage = senderIdStr === user._id?.toString();
+        if (!isMyOwnMessage) {
+          setMessages((prev) => [...prev, newMsg]);
+        }
       } else {
         api.get('/messages/notifications').then(res => setNotifications(res.data.data));
       }
@@ -138,7 +141,7 @@ const Chat = () => {
 
   const handleSend = async (e) => {
     if (e) e.preventDefault();
-    if (!inputText.trim() && !attachment && !isRecording) return;
+    if (!inputText.trim() && !attachment) return;
 
     // Sort chat to top immediately (Optimistic Sidebar Update)
     setChats(prev => prev.map(c => c._id === selectedChat._id ? { ...c, lastMessage: inputText || 'Sent an attachment', updatedAt: new Date().toISOString() } : c).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)));
@@ -181,14 +184,6 @@ const Chat = () => {
     socket.emit('send_message', outgoingMsg);
     setInputText('');
     setAttachment(null);
-  };
-
-  // Mic Toggle Placeholder — Recording in browser usually requires 'MediaRecorder' API
-  const toggleMic = () => {
-    setIsRecording(!isRecording);
-    if (!isRecording) {
-      alert("Mic activated! (Recording requires MediaRecorder API — implement recording logic next)");
-    }
   };
 
   const handleReport = async () => {
@@ -383,10 +378,6 @@ const Chat = () => {
                 <form onSubmit={handleSend} className="flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <input value={inputText} onChange={e => setInputText(e.target.value)} type="text" placeholder="Type a message here.." className="flex-1 bg-transparent border-none text-sm font-medium focus:ring-0 outline-none text-teal-50 placeholder:text-teal-900 px-2" />
-
-                    <button type="button" onClick={toggleMic} className={`p-3 transition ${isRecording ? 'text-rose-500 animate-pulse' : 'text-teal-800 hover:text-teal-400'}`}>
-                      <Mic size={20} />
-                    </button>
 
                     <button type="submit" disabled={!inputText.trim() && !attachment} className="bg-teal-600 text-white p-3.5 rounded-full hover:bg-teal-500 shadow-lg shadow-teal-500/20 disabled:opacity-30 disabled:grayscale transition-all active:scale-95">
                       <Send size={18} fill="currentColor" />

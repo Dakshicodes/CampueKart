@@ -1,6 +1,7 @@
 const app = require('./src/app');
 const http = require('http');
 const { Server } = require('socket.io');
+const { encryptText } = require('./src/utils/encryption');
 
 const PORT = process.env.PORT || 5000;
 const server = http.createServer(app);
@@ -192,29 +193,64 @@ io.on('connection', (socket) => {
         return socket.emit('error', { message: 'Chat interaction limit reached (50 messages). Please resolve this query in current messages.' });
       }
 
+      // ── Encrypt text content before persisting ───────────────────────────
+      let encryptedMessage = '';
+      let messageIv = '';
+      if (text && text.trim()) {
+        const { encryptedData, iv: textIv } = encryptText(text);
+        encryptedMessage = encryptedData;
+        messageIv = textIv;
+      }
+
+      // ── Encrypt image / attachment URL before persisting ─────────────────
+      let encryptedImagePath = '';
+      let imageIv = '';
+      if (attachmentUrl && attachmentUrl.trim()) {
+        const { encryptedData: encImgData, iv: imgIv } = encryptText(attachmentUrl);
+        encryptedImagePath = encImgData;
+        imageIv = imgIv;
+      }
+
+      // ── Encrypt lastMessage preview for chat metadata ─────────────────────
+      let encryptedLastMsg = '';
+      let lastMsgIv = '';
+      if (text && text.trim()) {
+        const { encryptedData: lmData, iv: lmIv } = encryptText(text);
+        encryptedLastMsg = lmData;
+        lastMsgIv = lmIv;
+      }
+
       const message = await Message.create({
         chat: chatId,
         sender: senderId,
-        content: text || '',
-        attachmentUrl: attachmentUrl || '',
+        content: '',                        // never store plain text at rest
+        encryptedMessage,
+        iv: messageIv,
+        attachmentUrl: '',                  // never store plain URL at rest
+        encryptedImagePath,
+        imageIv,
         isAudio: isAudio || false,
         isImage: isImage || false
       });
 
-      // Update Chat metadata: lastMessage and increment unreadCount
+      // Update Chat metadata: lastMessage (encrypted) and increment unreadCount
       if (chat) {
-        chat.lastMessage = text;
+        // Store encrypted preview so the chat list never exposes plain text
+        chat.lastMessage = encryptedLastMsg
+          ? JSON.stringify({ enc: encryptedLastMsg, iv: lastMsgIv })
+          : (attachmentUrl ? '[Image]' : '');
         chat.participants.forEach(participant => {
           if (participant.toString() !== senderId) {
             chat.unreadCount.set(participant.toString(), (chat.unreadCount.get(participant.toString()) || 0) + 1);
 
             // Create a database notification for the recipient
+            // Use a safe preview label — never the plain text
             Notification.create({
               recipient: participant,
               sender: senderId,
               chat: chatId,
               product: chat.product,
-              content: text
+              content: text ? 'New message' : 'New image'
             }).catch(e => console.error('Notification Error:', e));
           }
         });
@@ -222,9 +258,14 @@ io.on('connection', (socket) => {
       }
 
       const populatedMsg = await message.populate('sender', 'name');
+      
+      const msgObject = populatedMsg.toObject();
+      if (text) msgObject.content = text;
+      if (attachmentUrl) msgObject.attachmentUrl = attachmentUrl;
+
       // Broadcast to both participants via their personal rooms
       chat.participants.forEach(p => {
-        io.to(p.toString()).emit('receive_message', populatedMsg);
+        io.to(p.toString()).emit('receive_message', msgObject);
       });
     } catch (err) {
       console.error('Error saving message:', err);

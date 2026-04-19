@@ -4,6 +4,13 @@ const Notification = require('../models/notification.model');
 const Report = require('../models/report.model');
 const { uploadToImageKit } = require('../middleware/upload');
 
+const {
+  encryptText,
+  decryptText,
+  encryptBuffer,
+  decryptBuffer,
+} = require('../utils/encryption');
+
 exports.uploadAttachment = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ success: false, message: 'No file provided.' });
@@ -74,7 +81,23 @@ exports.getUserChats = async (req, res) => {
     .populate('product', 'title productPic askingPrice price')
     .sort({ updatedAt: -1 });
 
-    res.status(200).json({ success: true, data: chats });
+    // Decrypt lastMessage preview for each chat
+    const decryptedChats = chats.map((chat) => {
+      let lastMessage = chat.lastMessage;
+      if (lastMessage) {
+        try {
+          const parsed = JSON.parse(lastMessage);
+          if (parsed.enc && parsed.iv) {
+            lastMessage = decryptText(parsed.enc, parsed.iv);
+          }
+        } catch (_) {
+          // Not a JSON blob — already plain text or a label like '[Image]'
+        }
+      }
+      return { ...chat._doc, lastMessage };
+    });
+
+    res.status(200).json({ success: true, data: decryptedChats });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Could not fetch chats.', error: error.message });
   }
@@ -96,7 +119,35 @@ exports.getChatMessages = async (req, res) => {
     const messages = await Message.find({ chat: chatId })
       .populate('sender', 'name')
       .sort({ createdAt: 1 });
-    
+    // Decrypt both text and image attachment URL before sending to client
+    const decryptedMessages = messages.map((msg) => {
+      let decryptedContent = '';
+      let decryptedAttachmentUrl = '';
+
+      // Decrypt text content
+      if (msg.encryptedMessage && msg.iv) {
+        try {
+          decryptedContent = decryptText(msg.encryptedMessage, msg.iv);
+        } catch (err) {
+          decryptedContent = '[Unable to decrypt message]';
+        }
+      }
+
+      // Decrypt image / attachment URL
+      if (msg.encryptedImagePath && msg.imageIv) {
+        try {
+          decryptedAttachmentUrl = decryptText(msg.encryptedImagePath, msg.imageIv);
+        } catch (err) {
+          decryptedAttachmentUrl = '';
+        }
+      }
+
+      return {
+        ...msg._doc,
+        content: decryptedContent || msg.content,
+        attachmentUrl: decryptedAttachmentUrl || msg.attachmentUrl,
+      };
+    });
     // Clear unread counts for this chat
     await Chat.findByIdAndUpdate(chatId, {
       $set: { [`unreadCount.${userId}`]: 0 }
@@ -105,7 +156,7 @@ exports.getChatMessages = async (req, res) => {
     // Mark notifications as read for this chat
     await Notification.updateMany({ chat: chatId, recipient: userId }, { isRead: true });
 
-    res.status(200).json({ success: true, data: messages });
+    res.status(200).json({ success: true, data: decryptedMessages });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Could not fetch history.', error: error.message });
   }

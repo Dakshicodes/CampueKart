@@ -49,6 +49,15 @@ const Login = () => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const validatePassword = (password) => {
+    if (password.length < 6) return 'Password must be at least 6 characters.';
+    if (!/\d/.test(password)) return 'Password must contain at least one digit.';
+    if (!/[a-z]/.test(password)) return 'Password must contain at least one lowercase English character.';
+    if (!/[A-Z]/.test(password)) return 'Password must contain at least one uppercase English character.';
+    if (!/[!@#$%^&*()\-+]/.test(password)) return 'Password must contain at least one special character (!@#$%^&*()-+).';
+    return null;
+  };
+
   const handleAuth = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -74,6 +83,13 @@ const Login = () => {
         else navigate('/');
       } else {
         // Register & Send OTP
+        const pwdError = validatePassword(formData.password);
+        if (pwdError) {
+          setError(pwdError);
+          setLoading(false);
+          return;
+        }
+
         const { data } = await axios.post('http://localhost:5000/api/auth/register', {
           name: formData.name,
           email: formData.email,
@@ -112,6 +128,13 @@ const Login = () => {
 
     try {
       if (isForgotPassword && showResetOtp) {
+        const pwdError = validatePassword(formData.password);
+        if (pwdError) {
+          setError(pwdError);
+          setLoading(false);
+          return;
+        }
+
         const { data } = await axios.post('http://localhost:5000/api/auth/reset-password', {
           email: formData.email,
           otp: formData.otp,

@@ -5,10 +5,24 @@ const { sendEmail } = require('../services/email.service');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
+const validatePassword = (password) => {
+  if (password.length < 6) return 'Password must be at least 6 characters.';
+  if (!/\d/.test(password)) return 'Password must contain at least one digit.';
+  if (!/[a-z]/.test(password)) return 'Password must contain at least one lowercase English character.';
+  if (!/[A-Z]/.test(password)) return 'Password must contain at least one uppercase English character.';
+  if (!/[!@#$%^&*()\-+]/.test(password)) return 'Password must contain at least one special character (!@#$%^&*()-+).';
+  return null;
+};
+
 // Process registration limits to valid domain and dispatches OTP
 exports.register = async (req, res) => {
   try {
     let { name, email, password } = req.body;
+
+    const pwdError = validatePassword(password);
+    if (pwdError) {
+      return res.status(400).json({ success: false, message: pwdError });
+    }
 
     // Convert email to lowercase to prevent case sensitivity issues
     email = email ? email.toLowerCase() : '';
@@ -253,6 +267,11 @@ exports.resetPassword = async (req, res) => {
   try {
     let { email, otp, newPassword } = req.body;
     email = email ? email.toLowerCase() : '';
+
+    const pwdError = validatePassword(newPassword);
+    if (pwdError) {
+      return res.status(400).json({ success: false, message: pwdError });
+    }
 
     const validOtp = await OTP.findOne({ email, code: otp });
     if (!validOtp) {
